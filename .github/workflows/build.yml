@@ -7,9 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Find the project folder
+        run: |
+          D=$(dirname "$(find . -name Ts35Ui.h -not -path './fluidnc-src/*' | head -1)")/../..
+          D=$(realpath "$D")
+          echo "PROJ=$D" >> $GITHUB_ENV
+          echo "Project folder: $D"
       - name: Test the UI logic on the runner
         run: |
-          cd tools
+          cd "$PROJ/tools"
           g++ -std=c++17 -Wall -Wextra -I../fluidnc/esp32 host_test.cpp -o /tmp/host_test
           /tmp/host_test /tmp/shots
       - name: Get official FluidNC v4.1.1
@@ -19,7 +25,7 @@ jobs:
           ref: v4.1.1
           path: fluidnc-src
       - name: Add the Plotit display files
-        run: cp fluidnc/esp32/Ts35* fluidnc-src/FluidNC/esp32/
+        run: cp "$PROJ"/fluidnc/esp32/Ts35* fluidnc-src/FluidNC/esp32/
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
