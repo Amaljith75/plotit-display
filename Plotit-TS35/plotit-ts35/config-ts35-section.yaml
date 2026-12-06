@@ -1,0 +1,11 @@
+# Add this block at the END of your config.yaml (same level as "spi:", no indent).
+# Without it the display stays off and FluidNC behaves exactly as before.
+ts35:
+  rotation: 1            # 1 or 3 = landscape, 180 degrees apart
+  # Only change these if something looks wrong (see README):
+  # st7796: true         # try if the screen stays white/garbled
+  # invert: true         # colours inverted
+  # bgr: false           # red and blue swapped
+  # mirror_x: true       # text mirrored
+  # backlight_on_level: false   # screen stays dark
+  # touch_debug: true    # logs raw touch values
