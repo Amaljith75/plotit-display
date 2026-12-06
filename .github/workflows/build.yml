@@ -1,0 +1,37 @@
+name: Build Plotit firmware
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the UI logic on the runner
+        run: |
+          cd tools
+          g++ -std=c++17 -Wall -Wextra -I../fluidnc/esp32 host_test.cpp -o /tmp/host_test
+          /tmp/host_test /tmp/shots
+      - name: Get official FluidNC v4.1.1
+        uses: actions/checkout@v4
+        with:
+          repository: bdring/fluidnc
+          ref: v4.1.1
+          path: fluidnc-src
+      - name: Add the Plotit display files
+        run: cp fluidnc/esp32/Ts35* fluidnc-src/FluidNC/esp32/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install platformio
+      - name: Build (wifi)
+        working-directory: fluidnc-src
+        run: pio run -e wifi
+      - name: Collect
+        run: |
+          mkdir out
+          cp fluidnc-src/.pio/build/wifi/firmware.bin out/plotit-firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plotit-firmware
+          path: out/plotit-firmware.bin
