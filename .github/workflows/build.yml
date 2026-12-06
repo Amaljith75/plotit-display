@@ -16,6 +16,7 @@ jobs:
       - name: Test the UI logic on the runner
         run: |
           cd "$PROJ/tools"
+           mkdir -p /tmp/shots
           g++ -std=c++17 -Wall -Wextra -I../fluidnc/esp32 host_test.cpp -o /tmp/host_test
           /tmp/host_test /tmp/shots
       - name: Get official FluidNC v4.1.1
