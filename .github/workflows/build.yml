@@ -27,6 +27,10 @@ jobs:
           path: fluidnc-src
       - name: Add the Plotit display files
         run: cp "$PROJ"/fluidnc/esp32/Ts35* fluidnc-src/FluidNC/esp32/
+      - name: Pin the older ESP32 toolchain FluidNC v4.1.1 expects
+        run: |
+          sed -i 's#^platform = https://github.com/platformio/platform-espressif32.git#platform = espressif32@6.10.0#' fluidnc-src/platformio.ini
+          grep -n "^platform = " fluidnc-src/platformio.ini
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
