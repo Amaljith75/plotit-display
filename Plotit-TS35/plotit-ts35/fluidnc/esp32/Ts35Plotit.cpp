@@ -74,6 +74,8 @@ struct Ts35Settings {
     int32_t touch_x0 = 300, touch_x1 = 3800, touch_y0 = 300, touch_y1 = 3800;
     bool    touch_debug = false;  // log raw touch values (helps with calibration problems)
 
+    bool    probe = false;  // diagnostic: cycle through display settings, see README
+
     int32_t report_interval_ms = 250;
 };
 
@@ -84,7 +86,7 @@ class Ts35Panel : public Gfx {
 public:
     static constexpr int BUF_BYTES = 4092;  // multiple of 3 (one RGB666 pixel = 3 bytes)
 
-    bool init(const Ts35Settings& s) {
+    bool start(const Ts35Settings& s) {
         s_ = s;
 
         gpio_config_t io = {};
@@ -109,6 +111,7 @@ public:
         if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) {
             return false;
         }
+        bus_ok_ = true;
 
         spi_device_interface_config_t lcd = {};
         lcd.clock_speed_hz                = s_.spi_hz;
@@ -120,6 +123,7 @@ public:
         lcd.cs_ena_pretrans               = 1;
         lcd.cs_ena_posttrans              = 1;
         if (spi_bus_add_device(SPI3_HOST, &lcd, &lcd_) != ESP_OK) {
+            stop();
             return false;
         }
 
@@ -130,11 +134,13 @@ public:
         tp.queue_size                    = 1;
         tp.flags                         = s_.touch_cs_active_high ? SPI_DEVICE_POSITIVE_CS : 0;
         if (spi_bus_add_device(SPI3_HOST, &tp, &tp_) != ESP_OK) {
+            stop();
             return false;
         }
 
         buf_ = (uint8_t*)heap_caps_malloc(BUF_BYTES, MALLOC_CAP_DMA);
         if (!buf_) {
+            stop();
             return false;
         }
 
@@ -143,6 +149,46 @@ public:
 
         reset_and_init();
         return true;
+    }
+
+    // Release the SPI bus so the panel can be started again with other settings.
+    void stop() {
+        if (lcd_) {
+            spi_bus_remove_device(lcd_);
+            lcd_ = nullptr;
+        }
+        if (tp_) {
+            spi_bus_remove_device(tp_);
+            tp_ = nullptr;
+        }
+        if (bus_ok_) {
+            spi_bus_free(SPI3_HOST);
+            bus_ok_ = false;
+        }
+        if (buf_) {
+            heap_caps_free(buf_);
+            buf_ = nullptr;
+        }
+    }
+
+    // Ask the controller for its ID (command 0xD3). ILI9488 answers 00 94 88, ST7796 answers 00 77 96;
+    // the first byte is a dummy. All zeros or all ones means nothing answered.
+    void read_id(uint8_t out[4]) {
+        spi_transaction_t a = {};
+        a.flags             = SPI_TRANS_USE_TXDATA | SPI_TRANS_CS_KEEP_ACTIVE;
+        a.length            = 8;
+        a.tx_data[0]        = 0xD3;
+        a.user              = (void*)0;
+        spi_device_transmit(lcd_, &a);
+        spi_transaction_t b = {};
+        b.flags             = SPI_TRANS_USE_RXDATA;
+        b.length            = 32;
+        b.rxlength          = 32;
+        b.user              = (void*)1;
+        spi_device_transmit(lcd_, &b);
+        for (int i = 0; i < 4; ++i) {
+            out[i] = b.rx_data[i];
+        }
     }
 
     void set_backlight(bool on) {
@@ -241,6 +287,7 @@ private:
     spi_device_handle_t lcd_ = nullptr;
     spi_device_handle_t tp_  = nullptr;
     uint8_t*        buf_     = nullptr;
+    bool            bus_ok_  = false;
     bool            first_   = true;
     static int      s_dc_;
 
@@ -543,6 +590,7 @@ public:
         handler.item("touch_y1", cfg_.touch_y1);
         handler.item("touch_debug", cfg_.touch_debug);
 
+        handler.item("probe", cfg_.probe);
         handler.item("report_interval_ms", cfg_.report_interval_ms, 100, 2000);
     }
 
@@ -667,14 +715,52 @@ bool calibrate(Ts35Panel& p, TouchCal& out) {
     return true;
 }
 
+// Diagnostic: try 16 combinations of display settings, 3 seconds each, and show colour bars with
+// the combination number. The user reports which numbers show colour.
+void run_probe(const Ts35Settings& base) {
+    static Ts35Panel panel;
+    for (;;) {
+        for (int n = 0; n < 16; ++n) {
+            Ts35Settings s = base;
+            s.st7796          = n & 1;
+            s.cs_active_high  = !(n & 2);
+            s.touch_cs_active_high = s.cs_active_high;
+            s.rst_active_high = !(n & 4);
+            s.spi_hz          = (n & 8) ? 8000000 : 20000000;
+            log_info("TS35 probe " << n << ": st7796=" << (int)s.st7796 << " cs_active_high=" << (int)s.cs_active_high
+                                   << " reset_active_high=" << (int)s.rst_active_high << " spi_hz=" << (int)s.spi_hz);
+            if (!panel.start(s)) {
+                log_error("TS35 probe " << n << ": SPI start failed");
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            uint8_t id[4];
+            panel.read_id(id);
+            char hex[40];
+            snprintf(hex, sizeof(hex), "%02X %02X %02X %02X", id[0], id[1], id[2], id[3]);
+            log_info("TS35 probe " << n << ": controller ID reply " << hex);
+            panel.fillRect(0, 0, SCREEN_W / 3, SCREEN_H, rgb565(255, 0, 0));
+            panel.fillRect(SCREEN_W / 3, 0, SCREEN_W / 3, SCREEN_H, rgb565(0, 255, 0));
+            panel.fillRect(2 * SCREEN_W / 3, 0, SCREEN_W / 3, SCREEN_H, rgb565(0, 0, 255));
+            draw_text_center(panel, 0, 140, SCREEN_W, std::string(" PROBE ") + std::to_string(n) + " ", 4, col::TEXT, col::BG);
+            vTaskDelay(pdMS_TO_TICKS(3000));
+            panel.stop();
+        }
+    }
+}
+
 void Ts35::task_entry(void* self) {
     static_cast<Ts35*>(self)->run();
     vTaskDelete(nullptr);
 }
 
 void Ts35::run() {
+    if (cfg_.probe) {
+        run_probe(cfg_);
+        return;
+    }
     static Ts35Panel panel;
-    if (!panel.init(cfg_)) {
+    if (!panel.start(cfg_)) {
         log_error("TS35: could not start the display (SPI3 busy or pins in use)");
         return;
     }
